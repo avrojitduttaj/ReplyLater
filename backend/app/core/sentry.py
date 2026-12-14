@@ -59,7 +59,7 @@ def trace_llm_span(
 ) -> Generator[LLMSpanContext, None, None]:
     """Context manager for tracing LLM execution spans via Sentry AI Agent telemetry.
     
-    Records prompt spans, token counts, and latency cleanly using sentry_sdk.start_span(op="gen_ai.gemma").
+    Records prompt spans, token counts, and latency cleanly using the Sentry span API.
     """
     ctx = LLMSpanContext(step_name=step_name, model_name=model_name, prompt=prompt)
     if tokens_in is not None:
@@ -71,13 +71,16 @@ def trace_llm_span(
 
     try:
         # sentry_sdk.start_span returns a span or null context if not initialized
-        with sentry_sdk.start_span(op="gen_ai.gemma", name=f"Gemma: {step_name}") as span:
+        with sentry_sdk.start_span(
+            name=f"Gemma: {step_name}",
+            attributes={"sentry.op": "gen_ai.gemma"},
+        ) as span:
             ctx.span = span
             if span:
-                span.set_data("gen_ai.system", "ollama")
-                span.set_data("gen_ai.model", model_name)
-                span.set_data("gen_ai.prompt_chars", len(prompt))
-                span.set_data("gen_ai.step", step_name)
+                span.set_attribute("gen_ai.system", "ollama")
+                span.set_attribute("gen_ai.model", model_name)
+                span.set_attribute("gen_ai.prompt_chars", len(prompt))
+                span.set_attribute("gen_ai.step", step_name)
 
             yield ctx
 
@@ -85,17 +88,17 @@ def trace_llm_span(
             ctx.duration_ms = (time.perf_counter() - ctx._start_time) * 1000.0
 
             if span:
-                span.set_data("gen_ai.tokens.prompt", ctx.tokens_in)
-                span.set_data("gen_ai.tokens.completion", ctx.tokens_out)
-                span.set_data("gen_ai.tokens.total", ctx.tokens_in + ctx.tokens_out)
-                span.set_data("gen_ai.duration_ms", round(ctx.duration_ms, 2))
+                span.set_attribute("gen_ai.tokens.prompt", ctx.tokens_in)
+                span.set_attribute("gen_ai.tokens.completion", ctx.tokens_out)
+                span.set_attribute("gen_ai.tokens.total", ctx.tokens_in + ctx.tokens_out)
+                span.set_attribute("gen_ai.duration_ms", round(ctx.duration_ms, 2))
                 if ctx.output:
-                    span.set_data("gen_ai.output_chars", len(ctx.output))
+                    span.set_attribute("gen_ai.output_chars", len(ctx.output))
     except Exception as exc:
         ctx.duration_ms = (time.perf_counter() - ctx._start_time) * 1000.0
         if ctx.span:
-            ctx.span.set_status("internal_error")
-            ctx.span.set_data("error.type", type(exc).__name__)
+            ctx.span.status = "error"
+            ctx.span.set_attribute("error.type", type(exc).__name__)
         sentry_sdk.capture_message(
             f"LLM step failed during {step_name} ({type(exc).__name__})",
             level="error",

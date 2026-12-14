@@ -1,6 +1,7 @@
 import logging
 from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -199,10 +200,20 @@ async def update_draft(draft_id: str, payload: UpdateDraftRequest, db: AsyncSess
 @router.post("/trigger-seed-batch")
 async def trigger_seed_batch():
     """Ingests 5 built-in realistic mock emails immediately and runs the triage workflow."""
-    from seed_samples import seed_demo_backlog
-    results = await seed_demo_backlog()
-    return {
-        "message": f"Successfully ingested and triaged {len(results)} demo emails.",
-        "processed_count": len(results),
-        "results": results,
-    }
+    try:
+        from seed_samples import seed_demo_backlog
+
+        results = await seed_demo_backlog()
+        return {
+            "message": f"Successfully ingested and triaged {len(results)} demo emails.",
+            "processed_count": len(results),
+            "results": results,
+        }
+    except Exception as exc:
+        logger.exception("Failed to process demo backlog")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": f"Demo backlog processing failed: {type(exc).__name__}: {exc}",
+            },
+        )

@@ -15,7 +15,7 @@ class RecordingSpan:
     def __exit__(self, exc_type, exc_value, traceback):
         return False
 
-    def set_data(self, key, value):
+    def set_attribute(self, key, value):
         self.data[key] = value
 
     def set_status(self, status):
@@ -33,6 +33,10 @@ class SentryPrivacyTests(unittest.TestCase):
         with trace_llm_span("draft", prompt=prompt) as context:
             context.set_output(output)
 
+        start_span.assert_called_once_with(
+            name="Gemma: draft",
+            attributes={"sentry.op": "gen_ai.gemma"},
+        )
         self.assertNotIn("gen_ai.prompt_preview", span.data)
         self.assertNotIn("gen_ai.output_preview", span.data)
         self.assertEqual(span.data["gen_ai.prompt_chars"], len(prompt))
@@ -51,6 +55,7 @@ class SentryPrivacyTests(unittest.TestCase):
                 raise RuntimeError("PRIVATE incoming email")
 
         self.assertEqual(span.data["error.type"], "RuntimeError")
+        self.assertEqual(span.status, "error")
         self.assertNotIn("error.message", span.data)
         capture_message.assert_called_once_with(
             "LLM step failed during triage (RuntimeError)",
