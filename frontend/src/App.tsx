@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { KanbanBoard } from './components/KanbanBoard';
 import { SeedBanner } from './components/SeedBanner';
@@ -48,6 +48,35 @@ interface BoardData {
   archived: ThreadData[];
 }
 
+async function readJsonResponse<T>(res: Response): Promise<T> {
+  const body = await res.text();
+  let data: T | undefined;
+
+  if (body.trim()) {
+    try {
+      data = JSON.parse(body) as T;
+    } catch {
+      throw new Error(
+        `Request failed with HTTP ${res.status}: response was not valid JSON. Response: ${body}`
+      );
+    }
+  }
+
+  if (!res.ok) {
+    const detail =
+      data && typeof data === 'object' && 'detail' in data
+        ? String((data as { detail: unknown }).detail)
+        : body || res.statusText || 'empty response body';
+    throw new Error(`Request failed with HTTP ${res.status}: ${detail}`);
+  }
+
+  if (data === undefined) {
+    throw new Error(`Request failed with HTTP ${res.status}: response body was empty.`);
+  }
+
+  return data;
+}
+
 export function App() {
   const [board, setBoard] = useState<BoardData>({
     needs_input: [],
@@ -62,6 +91,7 @@ export function App() {
   });
 
   const [isLoadingSeed, setIsLoadingSeed] = useState(false);
+  const seedRequestInFlight = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
@@ -76,11 +106,11 @@ export function App() {
     setIsRefreshing(true);
     try {
       const res = await fetch('/api/board');
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const data: BoardData = await res.json();
+      const data = await readJsonResponse<BoardData>(res);
       setBoard(data);
     } catch (err) {
       console.error('Failed to fetch board:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to load the board.', 'error');
     } finally {
       setIsRefreshing(false);
     }
@@ -91,11 +121,12 @@ export function App() {
   }, [fetchBoard]);
 
   const handleLoadSeed = async () => {
+    if (seedRequestInFlight.current) return;
+    seedRequestInFlight.current = true;
     setIsLoadingSeed(true);
     try {
       const res = await fetch('/api/trigger-seed-batch', { method: 'POST' });
-      if (!res.ok) throw new Error(`Failed to load seed batch: ${res.statusText}`);
-      const data = await res.json();
+      const data = await readJsonResponse<{ message?: string }>(res);
       await fetchBoard();
       showToast(
         data.message || 'Successfully ingested 5 scenarios through overnight pipeline!',
@@ -105,6 +136,7 @@ export function App() {
       console.error(err);
       showToast(err.message || 'Error triggering seed batch', 'error');
     } finally {
+      seedRequestInFlight.current = false;
       setIsLoadingSeed(false);
     }
   };
